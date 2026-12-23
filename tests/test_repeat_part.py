@@ -516,3 +516,47 @@ def test_very_short_crossfade_mask_pair():
     fade_in, fade_out = get_crossfade_mask_pair(2)
     assert_array_almost_equal(fade_in, np.array([0.0, 1.0], dtype=np.float32))
     assert_array_almost_equal(fade_out, np.array([1.0, 0.0], dtype=np.float32))
+
+
+@pytest.mark.parametrize("mode", ["insert", "replace"])
+@pytest.mark.parametrize("num_samples", [12, 20])
+def test_repeat_part_crossfade_at_latest_start(monkeypatch, mode, num_samples):
+    # Use the upper bound for the random start, as an ordinary random call can do.
+    monkeypatch.setattr(
+        "audiomentations.augmentations.repeat_part.random.randint",
+        lambda low, high: high,
+    )
+    augmenter = RepeatPart(
+        min_repeats=1,
+        max_repeats=1,
+        min_part_duration=0.002,
+        max_part_duration=0.002,
+        crossfade_duration=0.001,
+        mode=mode,
+        p=1.0,
+    )
+    samples = np.linspace(0.0, 0.5, num_samples, dtype=np.float32)
+    result = augmenter(samples, sample_rate=4000)
+
+    # An 8-sample part needs 2 extra samples on each side for the crossfade.
+    assert augmenter.parameters["part_start_index"] == num_samples - 8 - 2
+    assert result.shape == (num_samples + (8 if mode == "insert" else 0),)
+    assert np.isfinite(result).all()
+    if mode == "insert":
+        assert result[-1] == samples[-1]
+
+
+def test_repeat_part_inserts_full_input_without_a_crossfade():
+    augmenter = RepeatPart(
+        min_repeats=1,
+        max_repeats=1,
+        min_part_duration=0.002,
+        max_part_duration=0.002,
+        crossfade_duration=0.0,
+        mode="insert",
+        p=1.0,
+    )
+    samples = np.linspace(0.0, 0.5, 8, dtype=np.float32)
+    result = augmenter(samples, sample_rate=4000)
+
+    assert_array_equal(result, np.concatenate((samples, samples)))

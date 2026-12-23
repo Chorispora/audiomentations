@@ -130,10 +130,13 @@ class RepeatPart(BaseWaveformTransform):
                 sample_rate, self.crossfade_duration
             )
             half_crossfade_length = crossfade_length // 2
-            if (
-                half_crossfade_length
-                >= samples.shape[-1] - self.parameters["part_num_samples"]
-            ):
+            # The sampled part needs half a crossfade at both ends.
+            last_start = (
+                samples.shape[-1]
+                - self.parameters["part_num_samples"]
+                - half_crossfade_length
+            )
+            if last_start < half_crossfade_length:
                 warnings.warn(
                     "The input sound is not long enough for applying the RepeatPart"
                     " transform with the current parameters."
@@ -143,7 +146,7 @@ class RepeatPart(BaseWaveformTransform):
 
             self.parameters["part_start_index"] = random.randint(
                 half_crossfade_length,
-                samples.shape[-1] - self.parameters["part_num_samples"],
+                last_start,
             )
             self.parameters["repeats"] = random.randint(
                 self.min_repeats, self.max_repeats
@@ -313,6 +316,7 @@ class RepeatPart(BaseWaveformTransform):
         del parts
 
         if self.mode == "insert":
+            tail_start = repeats_start_index + half_crossfade_length
             if self.crossfade:
                 if last_crossfade_type == "equal_energy":
                     fade_in_mask = equal_energy_fade_in_mask
@@ -328,15 +332,12 @@ class RepeatPart(BaseWaveformTransform):
                     fade_in_mask
                     * samples[
                         ...,
-                        -(result_length - last_repetition_end_index)
-                        - crossfade_length : -(
-                            result_length - last_repetition_end_index
-                        ),
+                        tail_start - crossfade_length : tail_start,
                     ]
                 )
 
             result_placeholder[..., last_repetition_end_index:] = samples[
-                ..., -(result_length - last_repetition_end_index) :
+                ..., tail_start:
             ]
         else:
             if self.crossfade:
