@@ -2,7 +2,7 @@ import random
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.signal import sosfilt, sosfilt_zi
+from scipy.signal import sosfilt, sosfilt_zi, sosfiltfilt
 
 from audiomentations.core.transforms_interface import BaseWaveformTransform
 from audiomentations.core.utils import (
@@ -31,6 +31,8 @@ class LowShelfFilter(BaseWaveformTransform):
         min_q: float = 0.1,
         max_q: float = 0.999,
         p: float = 0.5,
+        *,
+        zero_phase: bool = False,
     ):
         """
         :param min_center_freq: The minimum center frequency of the shelving filter
@@ -41,6 +43,8 @@ class LowShelfFilter(BaseWaveformTransform):
             transition band will be.
         :param max_q: The maximum quality factor q. The higher the Q, the steeper the
             transition band will be.
+        :param zero_phase: Apply the filter forwards and backwards to avoid phase shift.
+            The configured shelf gain in dB is preserved.
         """
 
         assert (
@@ -63,6 +67,7 @@ class LowShelfFilter(BaseWaveformTransform):
 
         self.min_q = min_q
         self.max_q = max_q
+        self.zero_phase = zero_phase
 
     def _get_biquad_coefficients_from_input_parameters(
         self, center_freq, gain_db, q_factor, sample_rate
@@ -123,12 +128,23 @@ class LowShelfFilter(BaseWaveformTransform):
             # frequency to avoid filter instability
             center_freq = nyquist_freq * 0.9999
 
+        gain_db = self.parameters["gain_db"]
+        if self.zero_phase:
+            # The forward and backward gains add in dB. Use half on each pass.
+            gain_db /= 2
+
         sos = self._get_biquad_coefficients_from_input_parameters(
             center_freq,
-            self.parameters["gain_db"],
+            gain_db,
             self.parameters["q_factor"],
             sample_rate,
         )
+
+        if self.zero_phase:
+            # SciPy's default for one biquad is nine samples. A shorter
+            # clip cannot provide that much padding at either end.
+            padlen = min(9, samples.shape[-1] - 1)
+            return sosfiltfilt(sos, samples, axis=-1, padlen=padlen).astype(np.float32)
 
         # The processing takes place here
         zi = sosfilt_zi(sos)
